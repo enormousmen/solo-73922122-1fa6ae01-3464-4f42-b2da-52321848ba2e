@@ -6,15 +6,17 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from .models import (
+    K8S_NAME_PATTERN,
     ConfigMapCreate,
     FinalizerCreate,
     FinalizerRemove,
     JobCreate,
     OwnerReferenceCreate,
+    ShiftCreate,
 )
 from .store import NotFound, Store, StoreError
 
@@ -47,7 +49,9 @@ def create_app(store: Store | None = None) -> FastAPI:
             "Single-namespace foreground-deletion drill. ConfigMaps may be "
             "shared by several Jobs and may carry finalizers; ownership and "
             "finalization are tracked by UID so same-name recreations never "
-            "inherit old garbage collection."
+            "inherit old garbage collection. CronJob schedules shift rounds "
+            "with Forbid semantics: the next Job starts only after the "
+            "previous one has fully exited."
         ),
         lifespan=lifespan,
     )
@@ -180,6 +184,28 @@ def create_app(store: Store | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         configmap, counts = st.delete_configmap(name, expected_uid)
         return _result(configmap, counts)
+
+    # ------------------------------------------------------------ CronJobs
+    @app.post("/api/v1/cronjobs/{name}/shift")
+    def shift_cronjob(
+        body: ShiftCreate,
+        name: str = Path(pattern=K8S_NAME_PATTERN, max_length=253),
+        st: Store = Depends(get_store),
+    ) -> dict[str, Any]:
+        """Report one schedule tick: register the latest start time, retire
+        the previous round by UID, and let reconciliation start the next
+        round once the previous Job is fully gone."""
+        schedule, outcome, counts = st.shift(name, body.scheduled_at, body.job_name)
+        return {"cronjob": schedule, "outcome": outcome, "reconcile": counts}
+
+    @app.get("/api/v1/cronjobs")
+    def list_cronjobs(st: Store = Depends(get_store)) -> dict[str, Any]:
+        return {"cronjobs": st.list_schedules()}
+
+    @app.get("/api/v1/cronjobs/{name}")
+    def get_cronjob(name: str, st: Store = Depends(get_store)) -> dict[str, Any]:
+        """Current Job UID, pending start time and blocking reason."""
+        return {"cronjob": st.get_schedule(name)}
 
     # ------------------------------------------------------------ Drill view
     @app.get("/api/v1/deletions")

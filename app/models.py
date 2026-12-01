@@ -12,6 +12,9 @@ _DNS_LABEL_RE = re.compile(
     r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
 )
 
+# Same pattern, exported for FastAPI path parameters.
+K8S_NAME_PATTERN = _DNS_LABEL_RE.pattern
+
 K8sName = Annotated[str, StringConstraints(min_length=1, max_length=253)]
 
 # Qualified finalizer name, e.g. "example.com/hold-configmap".
@@ -75,6 +78,29 @@ class ConfigMapCreate(BaseModel):
                 raise ValueError(f"duplicate finalizer {finalizer!r}")
             seen.add(finalizer)
         return value
+
+
+class ShiftCreate(BaseModel):
+    """One tick of a CronJob schedule.
+
+    ``scheduled_at`` is the planned start time in Unix seconds and
+    ``job_name`` the Job to build for it.  Only the latest schedule time
+    is kept: older times are dropped without backfill, and a retry of the
+    latest time reuses the job name registered the first time.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    scheduled_at: int = Field(
+        ge=0,
+        description="Planned start of this round, in Unix seconds.",
+    )
+    job_name: K8sName
+
+    @field_validator("job_name")
+    @classmethod
+    def _job_name(cls, value: str) -> str:
+        return validate_k8s_name(value)
 
 
 class OwnerReferenceCreate(BaseModel):

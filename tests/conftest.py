@@ -65,3 +65,16 @@ def get_job(client, name):
     response = client.get(f"/api/v1/jobs/{name}")
     assert response.status_code == 200, response.text
     return response.json()["job"]
+
+
+def shift(client, schedule, scheduled_at, job_name):
+    return client.post(
+        f"/api/v1/cronjobs/{schedule}/shift",
+        json={"scheduled_at": scheduled_at, "job_name": job_name},
+    )
+
+
+def get_cronjob(client, name):
+    response = client.get(f"/api/v1/cronjobs/{name}")
+    assert response.status_code == 200, response.text
+    return response.json()["cronjob"]
